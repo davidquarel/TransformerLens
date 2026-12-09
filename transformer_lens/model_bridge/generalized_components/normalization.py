@@ -133,10 +133,40 @@ class NormalizationBridge(GeneralizedComponent):
             result = self._hf_autograd_forward_with_hooks(hidden_states)
         elif hasattr(self.config, "layer_norm_folding") and self.config.layer_norm_folding:
             result = self._hf_autograd_forward_with_hooks(hidden_states)
+        elif self._intermediates_unhooked():
+            result = self._fused_norm_forward(hidden_states)
         else:
             result = self._python_norm_forward(hidden_states)
         output = self.hook_out(result)
         return output
+
+    def _intermediates_unhooked(self) -> bool:
+        """True when nothing can observe hook_scale / hook_normalized on this call."""
+        if module_hooks._global_forward_hooks or module_hooks._global_forward_pre_hooks:
+            return False
+        if module_hooks._global_backward_hooks or module_hooks._global_backward_pre_hooks:
+            return False
+        return not any(
+            p._forward_hooks or p._forward_pre_hooks or p._backward_hooks or p._backward_pre_hooks
+            for p in (self.hook_scale, self.hook_normalized)
+        ) and not isinstance(self._eps(), torch.Tensor)
+
+    def _fused_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        """The python-norm computation as one fused kernel, for when its intermediates are unhooked.
+
+        Same math as ``_python_norm_forward`` (float32 upcast, eps inside the sqrt, then the
+        weight/bias step); the fused kernel's rounding differs at float-epsilon scale.
+        """
+        input_dtype = hidden_states.dtype
+        if input_dtype not in (torch.float32, torch.float64):
+            hidden_states = hidden_states.float()
+        shape = (hidden_states.shape[-1],)
+        eps = float(self._eps())
+        if self.uses_rms_norm:
+            normalized = torch.nn.functional.rms_norm(hidden_states, shape, eps=eps)
+        else:
+            normalized = torch.nn.functional.layer_norm(hidden_states, shape, eps=eps)
+        return self._apply_weight_and_bias(normalized, input_dtype)
 
     def _python_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """From-scratch normalization with live hooks: edits propagate, gradients flow."""
