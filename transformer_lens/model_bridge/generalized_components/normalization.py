@@ -143,7 +143,8 @@ class NormalizationBridge(GeneralizedComponent):
     def _intermediates_observe_only(self) -> bool:
         """True when hook_scale / hook_normalized can't affect this call's output.
 
-        That is: no hooks at all, or only library caching hooks (``run_with_cache`` /
+        That is: both are plain HookPoints (nothing spliced in) with no hooks at all, or only
+        library caching hooks (``run_with_cache`` /
         ``add_caching_hooks``), which record the value without editing it. Backward,
         pre-forward and global module hooks, and any user hook, need the python path.
         """
@@ -154,6 +155,9 @@ class NormalizationBridge(GeneralizedComponent):
         if isinstance(self._eps(), torch.Tensor):
             return False
         for point in (self.hook_scale, self.hook_normalized):
+            # A module spliced in at the hook point (e.g. an SAE) computes something: run it.
+            if type(point).forward is not HookPoint.forward:
+                return False
             if point._forward_pre_hooks or point._backward_hooks or point._backward_pre_hooks:
                 return False
             for hook in point._forward_hooks.values():

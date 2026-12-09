@@ -10,7 +10,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from transformer_lens.hook_points import _mark_caching_hook
+from transformer_lens.hook_points import HookPoint, _mark_caching_hook
 from transformer_lens.model_bridge.generalized_components.normalization import (
     NormalizationBridge,
 )
@@ -162,3 +162,18 @@ def test_fused_path_preserves_dtype(dtype):
     torch.testing.assert_close(
         out.float(), bridge._python_norm_forward(x).float(), rtol=1e-2, atol=1e-2
     )
+
+
+class _ZeroingHookPoint(HookPoint):
+    """Stands in for a module spliced in at a hook point (e.g. an SAE) that changes the value."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.zeros_like(x)
+
+
+def test_spliced_module_at_hook_point_still_runs():
+    bridge = _make("layernorm")
+    x = torch.randn(2, 5, 16)
+    bridge.hook_normalized = _ZeroingHookPoint()
+    out = bridge(x)
+    torch.testing.assert_close(out, bridge.original_component.bias.expand_as(out))
