@@ -152,17 +152,6 @@ class _AliasedHookPoint:
         return int(split_name[1])
 
 
-def _global_module_hooks_active() -> bool:
-    """Whether any torch-global module hooks are registered (they must see every module call)."""
-    m = torch.nn.modules.module
-    return bool(
-        m._global_forward_hooks
-        or m._global_forward_pre_hooks
-        or m._global_backward_hooks
-        or m._global_backward_pre_hooks
-    )
-
-
 class HookPoint(nn.Module):
     """
     A helper class to access intermediate activations in a PyTorch model (inspired by Garcon).
@@ -399,25 +388,6 @@ class HookPoint(nn.Module):
                            and the revert() method will be used for output transformation.
         """
         self.hook_conversion = hook_conversion
-
-    def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        # Fast path: an unhooked HookPoint is the identity, so skip nn.Module's call
-        # machinery (a model has hundreds of these per forward). Anything hooked, a
-        # global module hook, or a torch.compile trace takes the normal path.
-        if (
-            len(args) == 1
-            and not kwargs
-            and not (
-                self._forward_hooks
-                or self._forward_pre_hooks
-                or self._backward_hooks
-                or self._backward_pre_hooks
-            )
-            and not _global_module_hooks_active()
-            and not torch.compiler.is_compiling()
-        ):
-            return args[0]
-        return super().__call__(*args, **kwargs)
 
     def forward(self, x: Tensor) -> Tensor:
         # Makes torch.compile guard on the hook lists (it skips guards on empty nn.Module
